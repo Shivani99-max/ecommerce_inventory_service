@@ -1,41 +1,11 @@
-# inventory_service_conn.py
-from flask import Flask, request, jsonify
-import mysql.connector
+# api/actions.py
+
+from flask import jsonify, request
 from datetime import datetime
+from db import get_db_connection, query_db
 
-app = Flask(__name__)
 
-# ----------------- MySQL connection -----------------
-def get_db_connection():
-    """Return a new MySQL connection"""
-    conn = mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password="1234",
-        database="inventory"
-    )
-    return conn
-
-# Helper to execute queries
-def query_db(query, args=(), fetch=False):
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute(query, args)
-    if fetch:
-        result = cursor.fetchall()
-    else:
-        conn.commit()
-        result = cursor.rowcount
-    cursor.close()
-    conn.close()
-    return result
-
-# ----------------- Routes -----------------
-
-# GET /v1/inventory - search/list
-@app.route('/v1/inventory', methods=['GET'])
 def get_inventory():
-
     product_id = request.args.get('product_id')
     sku = request.args.get('sku')
     warehouse = request.args.get('warehouse')
@@ -56,19 +26,15 @@ def get_inventory():
     result = query_db(query, tuple(params), fetch=True)
     return jsonify({"items": result})
 
-# POST /v1/inventory/reserve
-@app.route('/v1/inventory/reserve', methods=['POST'])
-def reserve_stock():
 
+def reserve_stock():
     data = request.get_json()
     order_id = data['order_id']
     items = data['items']
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-
     try:
-        # Check stock availability
         for item in items:
             cursor.execute("""
                 SELECT on_hand, reserved FROM inventory
@@ -78,7 +44,6 @@ def reserve_stock():
             if not row or (row['on_hand'] - row['reserved']) < item['quantity']:
                 return jsonify({"error": "Insufficient stock", "product_id": item['product_id']}), 400
 
-        # Reserve stock and insert movement
         for item in items:
             cursor.execute("""
                 UPDATE inventory 
@@ -98,13 +63,11 @@ def reserve_stock():
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
-
     finally:
         cursor.close()
         conn.close()
 
-# POST /v1/inventory/release
-@app.route('/v1/inventory/release', methods=['POST'])
+
 def release_stock():
     data = request.get_json()
     order_id = data['order_id']
@@ -112,7 +75,6 @@ def release_stock():
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-
     try:
         for item in items:
             cursor.execute("""
@@ -133,22 +95,18 @@ def release_stock():
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
-
     finally:
         cursor.close()
         conn.close()
 
-# POST /v1/inventory/ship
-@app.route('/v1/inventory/ship', methods=['POST'])
-def ship_stock():
 
+def ship_stock():
     data = request.get_json()
     order_id = data['order_id']
     items = data['items']
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-
     try:
         for item in items:
             cursor.execute("""
@@ -171,25 +129,16 @@ def ship_stock():
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
-
     finally:
         cursor.close()
         conn.close()
 
-# GET /v1/inventory/low-stock
-@app.route('/v1/inventory/low-stock', methods=['GET'])
+
 def low_stock():
     threshold = int(request.args.get('threshold', 5))
-
     result = query_db("""
         SELECT *, (on_hand - reserved) AS available 
         FROM inventory
         WHERE (on_hand - reserved) < %s
     """, (threshold,), fetch=True)
-    
     return jsonify(result)
-
-# ----------------- Run App -----------------
-if __name__ == "__main__":
-    app.run(debug=True)
-
